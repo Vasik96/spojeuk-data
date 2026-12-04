@@ -21,5 +21,6 @@ jobs:
       - name: Upload to release "shapes"
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release upload shapes out/train_shapes.sqlite --clobber
+          gzip -9 -k -f out/train_shapes.sqlite
+          gh release upload shapes out/train_shapes.sqlite out/train_shapes.sqlite.gz --clobber
           gh release upload shapes out/train_shapes.json --clobber

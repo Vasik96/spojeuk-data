@@ -70,7 +70,10 @@ jobs:
       - name: Nahrát tvary vlaků do releasu "shapes"
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release upload shapes shapes-out/train_shapes.sqlite shapes-out/pid_shapes.sqlite --clobber
+          # .gz pro appku od 6.2.9 (menší stažení), .sqlite pro starší verze; json až nakonec (appka podle něj stahuje)
+          gzip -9 -k -f shapes-out/train_shapes.sqlite shapes-out/pid_shapes.sqlite
+          gh release upload shapes shapes-out/train_shapes.sqlite shapes-out/pid_shapes.sqlite \
+            shapes-out/train_shapes.sqlite.gz shapes-out/pid_shapes.sqlite.gz --clobber
           gh release upload shapes shapes-out/pid_shapes.json --clobber
           gh release upload shapes shapes-out/train_shapes.json --clobber
       - name: Nahrát do releasu "gtfs"

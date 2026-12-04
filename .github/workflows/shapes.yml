@@ -86,5 +86,7 @@ jobs:
           gh release view shapes >/dev/null 2>&1 || \
             gh release create shapes --title "Shapes (automaticky)" \
               --notes "Trasy spojů generované workflow Build shapes. Needitovat ručně." --latest=false
-          gh release upload shapes work/shapes.sqlite --clobber
+          # .gz pro appku od 6.2.9 (menší stažení), .sqlite pro starší verze; json až nakonec (appka podle něj stahuje)
+          gzip -9 -k -f work/shapes.sqlite
+          gh release upload shapes work/shapes.sqlite work/shapes.sqlite.gz --clobber
           gh release upload shapes work/shapes.json --clobber
