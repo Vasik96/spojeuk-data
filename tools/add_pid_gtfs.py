@@ -69,7 +69,7 @@ def main():
     zin = zipfile.ZipFile(a.inp)
     zp = zipfile.ZipFile(a.pid_gtfs)
 
-    # ── linky PID, které IN.zip už má (CIS linky PID podle line-snapshot + overlay spoje PID z obehy) ──
+    # ── linky PID, které IN.zip už má (CIS linky PID podle line-snapshot + overlay spoje PID z jrutil-rs) ──
     pid_cis = pid_lines_from_tar(a.filtered_tar)
     have = set()
     for r in dict_rows(zin, "routes.txt"):

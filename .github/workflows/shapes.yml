@@ -27,7 +27,6 @@ jobs:
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
-      UPSTREAM: Sap1k/obehy
     steps:
       - uses: actions/checkout@v4
 
@@ -39,7 +38,9 @@ jobs:
         id: need
         run: |
           mkdir -p work
-          UP_TAG=$(gh release view -R "$UPSTREAM" --json tagName -q .tagName)
+          # verze celostátních GTFS z releasu "feeds" (feeds.yml)
+          gh release download feeds -p feeds.json -D work --clobber
+          UP_TAG=$(jq -r .tag work/feeds.json)
           OV_SHA=$(sha256sum tools/shape_overrides.json 2>/dev/null | cut -d' ' -f1 || true)
           # změna skriptu = nový build (stejný otisk počítá build_shapes.py do shapes.json)
           BLD_SHA=$(cat tools/build_shapes.py tools/pid_lines.py | sha256sum | cut -d' ' -f1)
@@ -58,9 +59,9 @@ jobs:
             echo "Nic se nezměnilo, nic se nedělá."
           fi
 
-      - name: Stáhnout data obehy
+      - name: Stáhnout celostátní GTFS
         if: steps.need.outputs.build == 'true'
-        run: gh release download "${{ steps.need.outputs.tag }}" -R "$UPSTREAM" -p jdf.tar -p jdf-filtered.tar -D work
+        run: gh release download feeds -p jdf.tar -p jdf-filtered.tar -D work
 
       - name: Postavit shapes.sqlite
         if: steps.need.outputs.build == 'true'

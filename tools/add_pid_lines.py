@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""add_pid_lines.py: do filtrovaného GTFS z obehy přidá spoje PID z plného feedu.
+"""add_pid_lines.py: do filtrovaného GTFS (release "feeds") přidá spoje PID z plného feedu.
 
   python add_pid_lines.py jdf-filtered.tar jdf.tar OUT.zip
 
@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pid_lines import PID_IDS_CODE, pid_lines_from_tar, route_line
 
 PREFIX = "pid:"
-MIN_ADDED_TRIPS = 1000   # pojistka: míň znamená, že se změnil formát obehy
+MIN_ADDED_TRIPS = 1000   # pojistka: míň znamená, že se změnil formát výstupu jrutil-rs
 
 
 def log(*a):
@@ -143,7 +143,7 @@ def main():
                 services.add(row[ix["service_id"]])
         log(f"Spojů PID k přidání: {len(trips)}, služeb: {len(services)}")
         if len(trips) < MIN_ADDED_TRIPS:
-            raise SystemExit(f"Podezřele málo spojů PID ({len(trips)} < {MIN_ADDED_TRIPS}), změnil se formát obehy?")
+            raise SystemExit(f"Podezřele málo spojů PID ({len(trips)} < {MIN_ADDED_TRIPS}), změnil se formát výstupu jrutil-rs?")
 
         # ---- přemapování ID
         agency_map, new_agency = {}, []

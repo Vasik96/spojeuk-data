@@ -1,0 +1,216 @@
+# Denně postaví celostátní GTFS přímo z oficiálních dat a nahraje je do releasu "feeds":
+#   jdf.tar           autobusy, MHD, tramvaje, metro (CIS JŘ JDF + overlay PID a IDS JMK), s trasami
+#   jdf-filtered.tar  totéž bez linek, které publikují jiné feedy (+ line-snapshot.json, viz pid_lines.py)
+#   czptt.tar         vlaky (CIS JŘ CZPTT + číselníky KADR), s trasami
+#   feeds.json        tag a původ dat; region-gtfs.yml se spouští po úspěšném běhu tohoto workflow
+#
+# Zdroje stahuje tools/cis_feeds.py (portal.cisjr.cz, KADR SŽ, data.pid.cz, kordis-jmk.cz, Geofabrik).
+# Kompilátor je jrutil-rs (Rust přepis JrUtil), souřadnice zastávek a stálá ID z jrunify-ext-geodata,
+# trasy spojů z companionu MOTIS (release route-shapes-<hash> v jrutil-rs). Výstup je ve stejném tvaru
+# a se stejnými ID jako dřív z Oběhů, takže ostatní nástroje i appka zůstávají beze změny.
+name: Build feeds
+
+on:
+  schedule:
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+    inputs:
+      jrutil_rs_ref:
+        description: "Commit/větev jrutil-rs (prázdné = připnutá verze z env JRUTIL_RS_REF)"
+        default: ""
+      geodata_ref:
+        description: "Commit/větev jrunify-ext-geodata"
+        default: main
+      route_shapes:
+        description: "Stavět trasy spojů"
+        type: boolean
+        default: true
+      posts:
+        description: "Odhadovat sloupky zastávek (jdf:stop:N:est:K)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: feeds
+  cancel-in-progress: false
+
+env:
+  # Připnutá verze kompilátoru: jeho specifikace se může měnit, novou verzi nejdřív vyzkoušet ručně
+  # (workflow_dispatch s jrutil_rs_ref) a pak sem přepsat.
+  JRUTIL_RS_REF: 796b9d22060089c2d12d5325cdfadeb34511e0e6
+  # Naučený model odhadu sloupků ([jdf.posts] policy) je v repozitáři Oběhů; jen konfigurace, ne data.
+  POSTS_POLICY_URL: https://raw.githubusercontent.com/Sap1k/obehy/a22d3efe72478f449f3942c982d619bf152e88c7/src/obehy/data/post-inference/learned-v2.json
+  WORK: /mnt/feeds
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: spojeuk-data
+      - uses: actions/checkout@v7
+        with:
+          repository: Sap1k/jrutil-rs
+          ref: ${{ inputs.jrutil_rs_ref || env.JRUTIL_RS_REF }}
+          path: jrutil-rs
+      - uses: actions/checkout@v7
+        with:
+          repository: Sap1k/jrunify-ext-geodata
+          ref: ${{ inputs.geodata_ref || 'main' }}
+          path: geodata
+
+      - name: Připravit disk a proměnné
+        run: |
+          sudo mkdir -p "$WORK" && sudo chown "$USER" "$WORK"
+          mkdir -p "$WORK/osm" "$WORK/cache/czptt" "$WORK/cache/routing" "$WORK/cache/route-shapes" "$WORK/bin" "$WORK/out"
+          echo "OSM_MONTH=$(date -u +%Y-%m)" >> "$GITHUB_ENV"
+          echo "SHAPES_HASH=$(git -C jrutil-rs ls-files -s route-shapes | sha256sum | cut -c1-16)" >> "$GITHUB_ENV"
+          python3 spojeuk-data/tools/cis_feeds.py gvd | tee -a "$GITHUB_ENV"
+          df -h / /mnt; free -h
+
+      - name: Nainstalovat osmium-tool
+        run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jrutil-rs -> target
+      - name: Sestavit jrutil-rs
+        working-directory: jrutil-rs
+        run: cargo build --release --locked -p jrutil
+
+      # Companion pro trasy (C++ nad routerem osr z MOTIS) staví jrutil-rs ve vlastním workflow
+      # route-shapes.yml; release se jmenuje podle otisku zdrojáků, takže sedí ke checkoutu.
+      - name: Stáhnout companion pro trasy
+        if: github.event_name == 'schedule' || inputs.route_shapes
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          if gh release download "route-shapes-$SHAPES_HASH" -R Sap1k/jrutil-rs \
+               -p obehy-motis-shapes-linux-x64.tar.gz -D "$RUNNER_TEMP"; then
+            tar -xzf "$RUNNER_TEMP/obehy-motis-shapes-linux-x64.tar.gz" -C "$WORK/bin"
+            "$WORK/bin/obehy-motis-shapes" version
+          else
+            echo "::warning::jrutil-rs nemá release route-shapes-$SHAPES_HASH, stavím bez tras"
+          fi
+
+      - name: Obnovit OSM (jednou za měsíc nové)
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.WORK }}/osm
+          key: osm-v1-${{ env.OSM_MONTH }}
+      # Zprávy CZPTT se publikují jednou a nemění se; ~200 tisíc malých souborů, stahují se jen nové.
+      - name: Obnovit cache zdrojů CZPTT
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.WORK }}/cache/czptt
+          key: czptt-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: czptt-v1-
+      - name: Obnovit cache odhadu sloupků
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.WORK }}/cache/routing
+          key: routing-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: routing-v1-
+      - name: Obnovit cache tras
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.WORK }}/cache/route-shapes
+          key: route-shapes-v1-${{ env.SHAPES_HASH }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            route-shapes-v1-${{ env.SHAPES_HASH }}-
+
+      - name: Stáhnout oficiální zdroje
+        run: |
+          python3 spojeuk-data/tools/cis_feeds.py fetch --out "$WORK/src" --geodata geodata \
+            --czptt-cache "$WORK/cache/czptt"
+          curl -fsSL -o "$WORK/learned-v2.json" "$POSTS_POLICY_URL"
+
+      - name: Připravit OSM
+        run: bash spojeuk-data/tools/prepare_osm.sh "$WORK/osm"
+      - name: Uložit OSM
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.WORK }}/osm
+          key: osm-v1-${{ env.OSM_MONTH }}
+        continue-on-error: true   # klíč už existuje = tento měsíc už uloženo
+
+      # Graf pro companion se staví znovu jen při novém OSM nebo jiné verzi companionu.
+      - name: Graf pro trasy
+        run: |
+          C="$WORK/bin/obehy-motis-shapes"
+          [ -x "$C" ] || { echo "bez companionu, trasy se nestaví"; exit 0; }
+          G="$WORK/cache/route-shapes/graph"
+          KEY="sha256:$(sha256sum "$WORK/osm/route-shapes.osm.pbf" | cut -d' ' -f1)"
+          OSR=$("$C" version | awk '{print $NF}' | tail -1)
+          if [ "$(cat "$G/obehy-graph.txt" 2>/dev/null)" != "$(printf '%s\n%s' "$KEY" "$OSR")" ]; then
+            rm -rf "$G"
+            "$C" extract --osm "$WORK/osm/route-shapes.osm.pbf" --graph "$G" --key "$KEY"
+          else
+            echo "graf z cache"
+          fi
+          echo "SHAPES_ARGS=--shapes $C $G $WORK/cache/route-shapes/results" >> "$GITHUB_ENV"
+          mkdir -p "$WORK/cache/route-shapes/results"
+
+      - name: Přeložit (jrutil build)
+        env:
+          POSTS: ${{ github.event_name == 'schedule' || inputs.posts }}
+        run: |
+          POSTS_ARGS=""
+          [ "$POSTS" = "true" ] && POSTS_ARGS="--posts $WORK/learned-v2.json $WORK/cache/routing"
+          # shellcheck disable=SC2086
+          python3 spojeuk-data/tools/cis_feeds.py spec --sources "$WORK/src" --geodata geodata \
+            --osm "$WORK/osm" --out "$WORK/out" $SHAPES_ARGS $POSTS_ARGS > "$WORK/build.toml"
+          cat "$WORK/build.toml"
+          jrutil-rs/target/release/jrutil build --spec "$WORK/build.toml"
+          for p in jdf czptt; do jrutil-rs/target/release/jrutil validate "$WORK/out/$p"; done
+
+      - name: Uložit cache CZPTT
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.WORK }}/cache/czptt
+          key: czptt-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Uložit cache odhadu sloupků
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.WORK }}/cache/routing
+          key: routing-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Uložit cache tras
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.WORK }}/cache/route-shapes
+          key: route-shapes-v1-${{ env.SHAPES_HASH }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Zabalit
+        run: |
+          O="$WORK/out"; P="$WORK/publish"; mkdir -p "$P"
+          ls -la "$O" "$O/jdf" "$O/czptt" "$O/jdf-filtered"
+          tar -cf "$P/jdf.tar" -C "$O" jdf/gtfs.zip
+          tar -cf "$P/czptt.tar" -C "$O" czptt/gtfs.zip
+          tar -cf "$P/jdf-filtered.tar" -C "$O" jdf-filtered
+          TAG="cis-$(date -u +%Y%m%dT%H%MZ)"
+          jq -n --arg tag "$TAG" --arg built "$(date -u +%FT%TZ)" \
+            --arg compiler "$(git -C jrutil-rs rev-parse HEAD)" --arg geodata "$(git -C geodata rev-parse HEAD)" \
+            --slurpfile src "$WORK/src/fetch.json" \
+            --argjson jdf "$(jq '{feed_version}' "$O/jdf/manifest.json" 2>/dev/null || echo null)" \
+            --argjson czptt "$(jq '{feed_version}' "$O/czptt/manifest.json" 2>/dev/null || echo null)" \
+            '{tag:$tag, built:$built, compiler:{tool:"jrutil-rs", commit:$compiler}, geodata:$geodata,
+              sources:$src[0], packages:{jdf:$jdf, czptt:$czptt}}' > "$P/feeds.json"
+          cat "$P/feeds.json"
+          ls -la "$P"
+
+      - name: Nahrát do releasu "feeds"
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: |
+          gh release view feeds >/dev/null 2>&1 || gh release create feeds --title "Celostátní GTFS (CIS JŘ → jrutil-rs)" \
+            --notes "Generuje workflow Build feeds z oficiálních dat CIS JŘ. Needitovat ručně." --latest=false
+          gh release upload feeds "$WORK/publish/jdf.tar" "$WORK/publish/czptt.tar" "$WORK/publish/jdf-filtered.tar" --clobber
+          # feeds.json až nakonec: podle něj ostatní workflow poznají novou verzi
+          gh release upload feeds "$WORK/publish/feeds.json" --clobber

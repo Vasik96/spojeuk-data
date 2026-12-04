@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """pid_lines.py: které CIS linky patří do PID.
 
-jdf-filtered.tar z obehy vyhazuje linky integrovaných systémů, které "už publikují jiné feedy"
+jdf-filtered.tar (release "feeds", jrutil-rs) vyhazuje linky integrovaných systémů, které "už publikují jiné feedy"
 (PID, ODIS, IDS JMK), a právě proto v appce chybí pražské tramvaje, metro a autobusy PID, i
 regionální linky PID (např. 100369, 100400). Plný jdf.tar je ale obsahuje (spolu s tvary tras).
 
@@ -26,12 +26,12 @@ def pid_lines_from_tar(filtered_tar: str, ids_code: str = PID_IDS_CODE) -> set:
     with tarfile.open(filtered_tar, "r:") as tf:
         member = next((m for m in tf.getmembers() if m.isfile() and m.name.endswith(SNAPSHOT)), None)
         if member is None:
-            raise SystemExit(f"{filtered_tar}: {SNAPSHOT} nenalezen, změnil se formát obehy?")
+            raise SystemExit(f"{filtered_tar}: {SNAPSHOT} nenalezen, změnil se formát výstupu jrutil-rs?")
         data = json.load(tf.extractfile(member))
     lines = set()
     for q in data.get("queries", []):
         if q.get("kind") == "ids" and str(q.get("value")) == str(ids_code):
             lines.update(str(x).zfill(6) for x in q.get("lines", []))
     if not lines:
-        raise SystemExit(f"{SNAPSHOT}: dotaz ids/{ids_code} (PID) chybí nebo je prázdný, změnil se formát obehy?")
+        raise SystemExit(f"{SNAPSHOT}: dotaz ids/{ids_code} (PID) chybí nebo je prázdný, změnil se formát výstupu jrutil-rs?")
     return lines

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""build_shapes.py: z obehy jdf.tar vyrobí malý shapes.sqlite s přesnými trasami spojů.
+"""build_shapes.py: z jdf.tar (release "feeds", jrutil-rs) vyrobí malý shapes.sqlite s přesnými trasami spojů.
 
 Vstup:  --full      jdf.tar          (obsahuje gtfs.zip s shapes.txt, ~1,1 GB)
         --filtered  jdf-filtered.tar (gtfs.zip, ze kterého appka staví jízdní řády, bez tvarů)
@@ -371,7 +371,7 @@ def main():
     zf = zipfile.ZipFile(extract_gtfs(a.full, os.path.join(work, "full-gtfs.zip")))
     zl = zipfile.ZipFile(extract_gtfs(a.filtered, os.path.join(work, "filtered-gtfs.zip")))
     if "shapes.txt" not in zf.namelist():
-        raise SystemExit("jdf.tar neobsahuje shapes.txt, změnil se formát obehy?")
+        raise SystemExit("jdf.tar neobsahuje shapes.txt, změnil se formát výstupu jrutil-rs?")
 
     # 1) spoje, které appka zná (filtrovaný feed)
     ix, r = rows(zl, "trips.txt")

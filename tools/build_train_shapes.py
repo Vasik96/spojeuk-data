@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Vyrobí train_shapes.sqlite (trasy vlaků) z czptt gtfs.zip z Oběhů.
+Vyrobí train_shapes.sqlite (trasy vlaků) z czptt gtfs.zip (release "feeds", jrutil-rs).
 
 Stejný formát jako shapes.sqlite, který čte ShapeStore:
   shape(id INTEGER PRIMARY KEY, pts BLOB)       pts = zlib(varint(n) + zigzag-varint delty lat/lon v mikrostupních)

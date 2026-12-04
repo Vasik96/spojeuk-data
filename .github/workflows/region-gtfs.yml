@@ -1,16 +1,20 @@
-# Denně zmenší GTFS z Oběhů (jdf-filtered + PID z plného jdf + czptt), postaví z nich hotovou databázi
-# pro appku (tools/build_timetable_db.py) a vše nahraje do releasu "gtfs".
+# Po každém úspěšném "Build feeds" (feeds.yml: oficiální data CIS JŘ přeložená jrutil-rs) zmenší celostátní
+# GTFS (jdf-filtered + PID z plného jdf + czptt), postaví z nich hotovou databázi pro appku
+# (tools/build_timetable_db.py) a vše nahraje do releasu "gtfs".
 # Rozsah pokrývá celé Česko (spoj se bere celý, když se oblasti dotkne).
 # jdf-filtered vyhazuje linky PID ("už je publikují jiné feedy"), proto se PID dobírá z plného jdf.tar
 # (tools/add_pid_lines.py); bez toho appka pro PID vozidla nemá spoje ani trasy.
 name: Build region GTFS
 on:
-  schedule: [{ cron: "15 5 * * *" }]
+  workflow_run:
+    workflows: ["Build feeds"]
+    types: [completed]
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     env:
       LAT: "48.0 51.5"
@@ -18,13 +22,12 @@ jobs:
       REGION: cz-pid   # změň při další úpravě oblasti nebo obsahu, ať si appka stáhne nová data
     steps:
       - uses: actions/checkout@v4
-      - name: Stáhnout Oběhy
+      - name: Stáhnout celostátní GTFS (release "feeds")
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          B=https://github.com/Sap1k/obehy/releases/latest/download
-          curl -fsSL -o jdf.tar   $B/jdf-filtered.tar
-          curl -fsSL -o czptt.tar $B/czptt.tar
-          curl -fsSL -o jdf-full.tar $B/jdf.tar      # ~1 GB, jen kvůli spojům PID
-          curl -fsSI -o /dev/null -w '%{redirect_url}' $B/czptt.tar | sed -E 's#.*/download/([^/]+)/.*#\1#' > tag.txt
+          gh release download feeds -p jdf-filtered.tar -p czptt.tar -p jdf.tar -p feeds.json
+          mv jdf-filtered.tar jdf.tar.tmp && mv jdf.tar jdf-full.tar && mv jdf.tar.tmp jdf.tar   # jdf-full jen kvůli spojům PID
+          jq -r .tag feeds.json > tag.txt
       - name: Přidat PID do filtrovaného JDF
         run: |
           python3 tools/add_pid_lines.py jdf.tar jdf-full.tar jdf-with-pid.zip
@@ -44,8 +47,8 @@ jobs:
       # Zipy zůstávají jako záloha (starší verze appky a případ, kdy stažení DB selže).
       - name: Postavit databázi jízdních řádů
         run: |
-          # otisk obsahu: appka podle tagu pozná novou verzi; samotný tag obehy se nemění, když se změní jen naše
-          # zpracování (např. doplněné linky PID), a appka by pak nová data nestáhla
+          # otisk obsahu: appka podle tagu pozná novou verzi i tehdy, když se změní jen naše zpracování
+          # (např. doplněné linky PID) a tag feeds zůstane stejný
           CONTENT=$(cat out/jdf-region.zip out/czptt-region.zip | sha256sum | cut -c1-10)
           TAG="$(cat tag.txt)-$REGION-$CONTENT"
           python3 tools/build_timetable_db.py --bus out/jdf-region.zip --rail out/czptt-region.zip --tag "$TAG" --out static.sqlite
