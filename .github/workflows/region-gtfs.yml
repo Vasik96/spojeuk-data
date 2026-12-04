@@ -1,4 +1,4 @@
-# Po každém úspěšném "Build feeds" (feeds.yml: oficiální data CIS JŘ přeložená jrutil-rs) zmenší celostátní
+# Po každém úspěšném "Build feeds" (feeds.yml: release Oběhů, nebo záložní vlastní build z CIS JŘ) zmenší celostátní
 # GTFS (jdf-filtered + PID z plného jdf + czptt), postaví z nich hotovou databázi pro appku
 # (tools/build_timetable_db.py) a vše nahraje do releasu "gtfs".
 # Rozsah pokrývá celé Česko (spoj se bere celý, když se oblasti dotkne).
@@ -22,11 +22,15 @@ jobs:
       REGION: cz-pid   # změň při další úpravě oblasti nebo obsahu, ať si appka stáhne nová data
     steps:
       - uses: actions/checkout@v4
-      - name: Stáhnout celostátní GTFS (release "feeds")
+      # feeds.json říká, odkud (Oběhy, nebo vlastní build) a pod jakým tagem
+      - name: Stáhnout celostátní GTFS (podle feeds.json)
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release download feeds -p jdf-filtered.tar -p czptt.tar -p jdf.tar -p feeds.json
-          mv jdf-filtered.tar jdf.tar.tmp && mv jdf.tar jdf-full.tar && mv jdf.tar.tmp jdf.tar   # jdf-full jen kvůli spojům PID
+          gh release download feeds -p feeds.json
+          jq -r '"zdroj: \(.source) \(.tag)"' feeds.json
+          curl -fsSL -o jdf.tar      "$(jq -r '.assets["jdf-filtered.tar"]' feeds.json)"
+          curl -fsSL -o czptt.tar    "$(jq -r '.assets["czptt.tar"]' feeds.json)"
+          curl -fsSL -o jdf-full.tar "$(jq -r '.assets["jdf.tar"]' feeds.json)"   # plný jdf jen kvůli spojům PID
           jq -r .tag feeds.json > tag.txt
       - name: Přidat PID do filtrovaného JDF
         run: |

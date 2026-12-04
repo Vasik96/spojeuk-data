@@ -13,7 +13,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Download czptt.tar + czptt-region.zip
         run: |
-          curl -fsSL -o czptt.tar https://github.com/${{ github.repository }}/releases/download/feeds/czptt.tar
+          B=https://github.com/${{ github.repository }}/releases/download
+          curl -fsSL -o czptt.tar "$(curl -fsSL $B/feeds/feeds.json | jq -r '.assets["czptt.tar"]')"
           curl -fsSL -o czptt-region.zip https://github.com/${{ github.repository }}/releases/download/gtfs/czptt-region.zip
       - name: Build
         run: python3 tools/build_train_shapes.py czptt.tar -o out --trips czptt-region.zip

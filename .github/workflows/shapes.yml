@@ -38,7 +38,7 @@ jobs:
         id: need
         run: |
           mkdir -p work
-          # verze celostátních GTFS z releasu "feeds" (feeds.yml)
+          # verze celostátních GTFS (feeds.yml: Oběhy, nebo vlastní build)
           gh release download feeds -p feeds.json -D work --clobber
           UP_TAG=$(jq -r .tag work/feeds.json)
           OV_SHA=$(sha256sum tools/shape_overrides.json 2>/dev/null | cut -d' ' -f1 || true)
@@ -61,7 +61,9 @@ jobs:
 
       - name: Stáhnout celostátní GTFS
         if: steps.need.outputs.build == 'true'
-        run: gh release download feeds -p jdf.tar -p jdf-filtered.tar -D work
+        run: |
+          curl -fsSL -o work/jdf.tar          "$(jq -r '.assets["jdf.tar"]' work/feeds.json)"
+          curl -fsSL -o work/jdf-filtered.tar "$(jq -r '.assets["jdf-filtered.tar"]' work/feeds.json)"
 
       - name: Postavit shapes.sqlite
         if: steps.need.outputs.build == 'true'

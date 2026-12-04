@@ -1,13 +1,17 @@
-# Denně postaví celostátní GTFS přímo z oficiálních dat a nahraje je do releasu "feeds":
+# Denně připraví celostátní GTFS pro region-gtfs.yml a shapes.yml. Výsledek popisuje feeds.json v releasu "feeds":
+#   tag, zdroj ("obehy" / "cis") a odkazy na jdf.tar, jdf-filtered.tar a czptt.tar.
+#
+# Primárně se berou hotové releasy Oběhů (Sap1k/obehy): nic se nestahuje ani nepřekládá, jen se zapíšou odkazy.
+# Když je poslední release Oběhů starší než OBEHY_MAX_AGE_DAYS nebo neúplný, postaví se totéž samo z oficiálních dat
+# (záloha, aby data zůstala aktuální):
 #   jdf.tar           autobusy, MHD, tramvaje, metro (CIS JŘ JDF + overlay PID a IDS JMK), s trasami
 #   jdf-filtered.tar  totéž bez linek, které publikují jiné feedy (+ line-snapshot.json, viz pid_lines.py)
 #   czptt.tar         vlaky (CIS JŘ CZPTT + číselníky KADR), s trasami
-#   feeds.json        tag a původ dat; region-gtfs.yml se spouští po úspěšném běhu tohoto workflow
-#
 # Zdroje stahuje tools/cis_feeds.py (portal.cisjr.cz, KADR SŽ, data.pid.cz, kordis-jmk.cz, Geofabrik).
-# Kompilátor je jrutil-rs (Rust přepis JrUtil), souřadnice zastávek a stálá ID z jrunify-ext-geodata,
-# trasy spojů z companionu MOTIS (release route-shapes-<hash> v jrutil-rs). Výstup je ve stejném tvaru
-# a se stejnými ID jako dřív z Oběhů, takže ostatní nástroje i appka zůstávají beze změny.
+# Kompilátor je jrutil-rs (Rust přepis JrUtil, ten samý jako u Oběhů), souřadnice zastávek a stálá ID
+# z jrunify-ext-geodata, trasy spojů z companionu MOTIS. Výstup má stejný tvar a stejná ID jako releasy Oběhů,
+# takže ostatní nástroje i appka nepoznají, odkud data jsou.
+# region-gtfs.yml se spouští po každém úspěšném běhu tohoto workflow.
 name: Build feeds
 
 on:
@@ -15,6 +19,11 @@ on:
     - cron: "0 1 * * *"
   workflow_dispatch:
     inputs:
+      source:
+        description: "Zdroj: auto (Oběhy, když jsou čerstvé, jinak vlastní build), obehy, cis (vždy vlastní build)"
+        type: choice
+        options: [auto, obehy, cis]
+        default: auto
       jrutil_rs_ref:
         description: "Commit/větev jrutil-rs (prázdné = připnutá verze z env JRUTIL_RS_REF)"
         default: ""
@@ -38,6 +47,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # Release Oběhů starší než tolik dní = Oběhy nestaví, přepne se na vlastní build. Oběhy staví každou noc;
+  # 3 dny snesou vynechaný build, ale nenechají appku bez změn jízdních řádů (výluky, nové verze linek) déle.
+  OBEHY_MAX_AGE_DAYS: 3
+  OBEHY_REPO: Sap1k/obehy
   # Připnutá verze kompilátoru: jeho specifikace se může měnit, novou verzi nejdřív vyzkoušet ručně
   # (workflow_dispatch s jrutil_rs_ref) a pak sem přepsat.
   JRUTIL_RS_REF: 796b9d22060089c2d12d5325cdfadeb34511e0e6
@@ -46,7 +59,65 @@ env:
   WORK: /mnt/feeds
 
 jobs:
+  # Rozhodne o zdroji: čerstvý a úplný release Oběhů, nebo vlastní build z oficiálních dat.
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      source: ${{ steps.pick.outputs.source }}
+      tag: ${{ steps.pick.outputs.tag }}
+    steps:
+      - name: Zkontrolovat release Oběhů
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANT: ${{ inputs.source || 'auto' }}
+        run: |
+          if [ "$WANT" = cis ]; then echo "source=cis" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if ! R=$(gh release view -R "$OBEHY_REPO" --json tagName,publishedAt,assets); then
+            echo "::warning::Release Oběhů nejde načíst"; R='{}'
+          fi
+          TAG=$(jq -r '.tagName // ""' <<<"$R")
+          PUB=$(jq -r '.publishedAt // ""' <<<"$R")
+          MISSING=$(jq -r '[.assets[]?.name] as $a | ["jdf.tar","jdf-filtered.tar","czptt.tar"] - $a | join(",")' <<<"$R")
+          AGE_H=$(( ( $(date -u +%s) - $(date -u -d "${PUB:-1970-01-01}" +%s) ) / 3600 ))
+          echo "Oběhy: $TAG, vydáno $PUB (před $AGE_H h), chybí: ${MISSING:-nic}"
+          FRESH=$([ -n "$TAG" ] && [ -z "$MISSING" ] && [ "$AGE_H" -le $((OBEHY_MAX_AGE_DAYS * 24)) ] && echo 1 || echo 0)
+          if [ "$WANT" = obehy ] || [ "$FRESH" = 1 ]; then
+            [ -n "$TAG" ] && [ -z "$MISSING" ] || { echo "::error::Release Oběhů je neúplný"; exit 1; }
+            # stejný release jako minule = nic nového, ale feeds.json se zapíše znovu (levné, nic se nestahuje)
+            echo "source=obehy" >> "$GITHUB_OUTPUT"; echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "### Zdroj: Oběhy \`$TAG\` (před $AGE_H h)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "source=cis" >> "$GITHUB_OUTPUT"
+            echo "::warning::Oběhy jsou staré nebo neúplné ($TAG, před $AGE_H h, chybí: ${MISSING:-nic}), stavím z oficiálních dat"
+            echo "### Zdroj: vlastní build z oficiálních dat (Oběhy před $AGE_H h)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # Oběhy jsou čerstvé: jen odkazy na jejich release, nic se nestahuje.
+  obehy:
+    needs: check
+    if: needs.check.outputs.source == 'obehy'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Zapsat feeds.json s odkazy na release Oběhů
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          B="https://github.com/$OBEHY_REPO/releases/download/$TAG"
+          jq -n --arg tag "$TAG" --arg built "$(date -u +%FT%TZ)" --arg b "$B" --arg repo "$OBEHY_REPO" \
+            '{tag:$tag, built:$built, source:"obehy", upstream:{repo:$repo, tag:$tag},
+              assets:{"jdf.tar":"\($b)/jdf.tar", "jdf-filtered.tar":"\($b)/jdf-filtered.tar", "czptt.tar":"\($b)/czptt.tar"}}' > feeds.json
+          cat feeds.json
+          gh release view feeds >/dev/null 2>&1 || gh release create feeds --title "Celostátní GTFS (Oběhy / CIS JŘ)" \
+            --notes "Generuje workflow Build feeds. Needitovat ručně." --latest=false
+          gh release upload feeds feeds.json --clobber
+
+  # Záloha: Oběhy nestaví, totéž z oficiálních dat.
   build:
+    needs: check
+    if: needs.check.outputs.source == 'cis'
     runs-on: ubuntu-latest
     timeout-minutes: 330
     steps:
@@ -201,8 +272,10 @@ jobs:
             --slurpfile src "$WORK/src/fetch.json" \
             --argjson jdf "$(jq '{feed_version}' "$O/jdf/manifest.json" 2>/dev/null || echo null)" \
             --argjson czptt "$(jq '{feed_version}' "$O/czptt/manifest.json" 2>/dev/null || echo null)" \
-            '{tag:$tag, built:$built, compiler:{tool:"jrutil-rs", commit:$compiler}, geodata:$geodata,
-              sources:$src[0], packages:{jdf:$jdf, czptt:$czptt}}' > "$P/feeds.json"
+            --arg b "https://github.com/${{ github.repository }}/releases/download/feeds" \
+            '{tag:$tag, built:$built, source:"cis", compiler:{tool:"jrutil-rs", commit:$compiler}, geodata:$geodata,
+              sources:$src[0], packages:{jdf:$jdf, czptt:$czptt},
+              assets:{"jdf.tar":"\($b)/jdf.tar", "jdf-filtered.tar":"\($b)/jdf-filtered.tar", "czptt.tar":"\($b)/czptt.tar"}}' > "$P/feeds.json"
           cat "$P/feeds.json"
           ls -la "$P"
 
