@@ -19,6 +19,24 @@
       }
     },
     {
+      "comment": "lanovka forum -> větruše",
+      "enabled": true,
+      "match": { "lines": ["901"] },
+      "splice": {
+        "from": "50.658313, 14.0402064",
+        "to":   "50.6554, 14.0394",
+      }
+    },
+    {
+      "comment": "lanovka větruše -> forum",
+      "enabled": true,
+      "match": { "lines": ["901"] },
+      "splice": {
+        "from": "50.6554, 14.0394",
+        "to":   "50.658313, 14.0402064",
+      }
+    },
+    {
       "comment": "81 - rodinova",
       "enabled": true,
       "match": { "lines": ["81"] },
