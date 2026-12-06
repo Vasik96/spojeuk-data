@@ -176,10 +176,13 @@ def load_overrides(path):
         for o in ovs:
             if not o.get("match"):
                 raise ValueError(f"override bez 'match': {o.get('comment', o)}")
+            extra = set(o["match"]) - {"lines", "routes", "trip_ids", "shape_ids"}
+            if extra:
+                raise ValueError(f"neznámé klíče v match {sorted(extra)}: {o.get('comment', o)}")
             if ("splice" in o) == ("replace" in o):
                 raise ValueError(f"override musí mít právě jedno z 'splice'/'replace': {o.get('comment', o)}")
             # neznámý klíč (třeba "via" omylem vedle "splice" místo uvnitř) by se tiše ignoroval => rovná čára
-            extra = set(o) - {"comment", "enabled", "match", "splice", "replace"}
+            extra = set(o) - {"comment", "enabled", "match", "splice", "replace", "tolerance_m"}
             if extra:
                 raise ValueError(f"neznámé klíče {sorted(extra)} (via patří dovnitř splice): {o.get('comment', o)}")
             if "splice" in o:
@@ -198,11 +201,14 @@ def load_overrides(path):
     return ovs, hashlib.sha256(raw).hexdigest()
 
 
-def _matches(o, tid, sid, line):
+def _matches(o, tid, sid, line, route):
     m = o["match"]
     conds = []
     if "lines" in m:
         conds.append(line in {str(x) for x in m["lines"]})
+    if "routes" in m:
+        # šestimístné číslo linky CIS ("595901") nebo celé route_id ("jdf:route:595901")
+        conds.append(route in {str(x) for x in m["routes"]} or route_line(route) in {str(x) for x in m["routes"]})
     if "trip_ids" in m:
         conds.append(tid in set(m["trip_ids"]))
     if "shape_ids" in m:
@@ -232,7 +238,15 @@ def _project(pts, p, start=0, min_t=0.0):
 
 def _apply_one(o, pts):
     if "replace" in o:
-        return [parse_pt(p) for p in o["replace"]]
+        # celá trasa nahrazena; směr se otočí podle spoje (stačí zadat jeden směr) a konce původního tvaru
+        # musí být u konců náhrady, jinak by "lines": ["901"] přepsalo i jiné 901 po republice
+        new = [parse_pt(p) for p in o["replace"]]
+        tol = float(o.get("tolerance_m", 500))
+        fwd = max(dist_m(pts[0], new[0]), dist_m(pts[-1], new[-1]))
+        rev = max(dist_m(pts[0], new[-1]), dist_m(pts[-1], new[0]))
+        if min(fwd, rev) > tol:
+            return None
+        return new if fwd <= rev else new[::-1]
     s = o["splice"]
     tol = float(o.get("tolerance_m", 80))
     frm, to = parse_pt(s["from"]), parse_pt(s["to"])
@@ -248,12 +262,13 @@ def _apply_one(o, pts):
     return pts[:a[1] + 1] + [a[3]] + via + [b[3]] + pts[b[1] + 1:]
 
 
-def apply_overrides(ovs, kept, trip_shape, trip_line):
+def apply_overrides(ovs, kept, trip_shape, trip_line, trip_route):
     groups = {}
     for tid, sid in trip_shape.items():
         if sid not in kept:
             continue
-        idxs = tuple(n for n, o in enumerate(ovs) if _matches(o, tid, sid, trip_line.get(tid, "")))
+        idxs = tuple(n for n, o in enumerate(ovs)
+                     if _matches(o, tid, sid, trip_line.get(tid, ""), trip_route.get(tid, "")))
         if idxs:
             groups.setdefault((sid, idxs), []).append(tid)
     hit = [0] * len(ovs)
@@ -298,14 +313,17 @@ def synthesize_missing_shapes(zf, trip_route, trip_shape, kept, log):
 
     def special(rid):
         sn = rshort.get(rid, "")
-        return rtype.get(rid, "") in ("1", "400", "401", "402") or (sn != "" and not sn.isdigit())
+        rt = rtype.get(rid, "")
+        # metro; lanovky (GTFS 5/6/7, rozšířené 1300-1499 a 1700-1799, JDF lanová dráha = 1701)
+        cable = rt in ("5", "6", "7") or (rt.isdigit() and (1300 <= int(rt) < 1500 or 1700 <= int(rt) < 1800))
+        return rt in ("1", "400", "401", "402") or cable or (sn != "" and not sn.isdigit())
 
     missing = {t for t, rid in trip_route.items()
                if special(rid) and (t not in trip_shape or trip_shape[t] not in kept)}
     if not missing:
-        log("Spoje metra / písmenných linek bez tvaru: 0")
+        log("Spoje metra / lanovek / písmenných linek bez tvaru: 0")
         return
-    log(f"Spoje metra / písmenných linek bez tvaru: {len(missing)}, skládám je ze zastávek")
+    log(f"Spoje metra / lanovek / písmenných linek bez tvaru: {len(missing)}, skládám je ze zastávek")
 
     ix, r = rows(zf, "stops.txt")
     c_id, c_la, c_lo = ix["stop_id"], ix["stop_lat"], ix["stop_lon"]
@@ -449,7 +467,7 @@ def main():
     report_unshaped(wanted, in_full, trip_shape, kept, full_groups, log)
     ovs, ov_sha = load_overrides(a.overrides)
     if ovs:
-        kept, trip_shape = apply_overrides(ovs, kept, trip_shape, trip_line)
+        kept, trip_shape = apply_overrides(ovs, kept, trip_shape, trip_line, trip_route)
 
     # 4) zjednodušit, zakódovat, uložit
     if os.path.exists(a.out):

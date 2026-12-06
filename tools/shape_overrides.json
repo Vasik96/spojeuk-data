@@ -19,22 +19,13 @@
       }
     },
     {
-      "comment": "lanovka forum -> větruše",
+      "comment": "lanovka Větruše (901): celá trasa, stačí jeden směr (opačný se otočí sám)",
       "enabled": true,
-      "match": { "lines": ["901"] },
-      "splice": {
-        "from": "50.658313, 14.0402064",
-        "to":   "50.6554, 14.0394"
-      }
-    },
-    {
-      "comment": "lanovka větruše -> forum",
-      "enabled": true,
-      "match": { "lines": ["901"] },
-      "splice": {
-        "from": "50.6554, 14.0394",
-        "to":   "50.658313, 14.0402064"
-      }
+      "match": { "routes": ["595901"] },
+      "replace": [
+        "50.658313, 14.0402064",
+        "50.6554, 14.0394"
+      ]
     },
     {
       "comment": "81 - rodinova",

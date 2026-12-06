@@ -17,3 +17,13 @@ Appka i web stahují jen releasy `gtfs` a `shapes` z tohoto repozitáře.
 
 Ruční běh stahování zdrojů: `python3 tools/cis_feeds.py fetch --out src --geodata <jrunify-ext-geodata>`,
 OSM výtahy: `bash tools/prepare_osm.sh osm` (potřebuje osmium-tool).
+
+## Ruční úpravy tras (`tools/shape_overrides.json`)
+
+- `match`: `lines` (číslo linky, např. `"81"`; pozor, stejné číslo mají linky po celé republice),
+  `routes` (šestimístné číslo linky CIS, např. `"595901"`), `trip_ids`, `shape_ids`. Více klíčů = musí platit všechny.
+- `splice`: předělá úsek mezi body `from` a `to` (přichytí se na trasu do `tolerance_m`, výchozí 80 m), volitelně přes `via`.
+  Platí jen pro jeden směr, opačný potřebuje vlastní override.
+- `replace`: seznam bodů, který nahradí **celou trasu**. Stačí zadat jeden směr, pro opačný se body otočí samy.
+  Použije se jen tam, kde konce původní trasy leží do `tolerance_m` (výchozí 500 m) od konců náhrady.
+- Linky bez tvaru ve feedu (metro, lanovky, písmenné linky) dostanou tvar ze zastávek, takže jdou upravit taky.
